@@ -460,7 +460,7 @@ export async function getOrCreateConstellationServer(servers, instanceId, option
     servers.set(instanceId, pending);
     try {
         const entry = await pending;
-        servers.set(instanceId, entry);
+        if (servers.get(instanceId) === pending) servers.set(instanceId, entry);
         return entry;
     } catch (error) {
         if (servers.get(instanceId) === pending) servers.delete(instanceId);

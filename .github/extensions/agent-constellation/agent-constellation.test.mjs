@@ -67,6 +67,7 @@ import {
     closeConstellationServer,
     getOrCreateConstellationServer,
     refreshConstellationServer,
+    stopConstellationServer,
     withRefreshHealth,
 } from "./server.mjs";
 
@@ -3419,6 +3420,51 @@ test("loopback server rejects unsafe requests and cleans up idempotently", async
     assert.equal(first.clients.size, 0);
     assert.equal(await closeConstellationServer(servers, "instance-one"), false);
 });
+
+for (const reopen of [false, true]) {
+    test(`closing a pending canvas open preserves ${reopen ? "its replacement" : "the empty registry"}`, async () => {
+        const servers = new Map();
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const opening = getOrCreateConstellationServer(servers, "pending-instance", {
+            dataProvider: async () => {
+                await gate;
+                return fixtureState();
+            },
+            pollIntervalMs: 60_000,
+        });
+        const closing = closeConstellationServer(servers, "pending-instance");
+        let replacement;
+        try {
+            if (reopen) {
+                replacement = await getOrCreateConstellationServer(servers, "pending-instance", {
+                    dataProvider: async () => fixtureState(),
+                    pollIntervalMs: 60_000,
+                });
+            }
+            release();
+            const original = await opening;
+            await closing;
+            assert.equal(original.server.listening, false);
+            assert.equal(servers.get("pending-instance") === replacement, true);
+            assert.equal(servers.size, reopen ? 1 : 0);
+            if (replacement) {
+                assert.equal(replacement.server.listening, true);
+                const bootstrap = await fetch(replacement.openUrl, { redirect: "manual" });
+                assert.equal(bootstrap.status, 302);
+                await bootstrap.text();
+                assert.equal(await closeConstellationServer(servers, "pending-instance"), true);
+                assert.equal(replacement.server.listening, false);
+                assert.equal(servers.size, 0);
+            }
+        } finally {
+            release();
+            await closing;
+            await stopConstellationServer(await opening);
+            await stopConstellationServer(replacement);
+        }
+    });
+}
 
 test("simultaneous canvas instances keep scope and filters isolated across refresh and reload", async () => {
     const servers = new Map();
